@@ -1,0 +1,101 @@
+# Dự án iPhone của Kitty Pet (17/12/2026). Nhánh ios-demo (22/12/2026): bản thử iOS Demo chỉ có Home, không máy chủ. Sinh KittyPet.xcodeproj bằng XcodeGen trên máy Mac của GitHub:
+#   cd ios && xcodegen generate
+# Phần 3D (webpet + thư mục pets: mỗi Pet một model.glb) và ảnh phòng dùng chung một bản với Android, không chép sang thư mục khác.
+name: KittyPet
+# Gemini qua Firebase AI Logic (dự án Firebase pyincc-ai-pet, đang ở gói Blaze trả theo mức dùng, 22/12/2026).
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: 12.5.0
+  # Bộ não AI mã nguồn mở chạy trên máy (23/12/2026): llama.cpp (MIT) qua llama.swift (MIT).
+  # Ghim bản 2.10456.0 (llama.cpp b10456): bản mới hơn bỏ phần chạy trên máy ảo iPhone, CI máy ảo sẽ không build được.
+  LlamaSwift:
+    url: https://github.com/mattt/llama.swift
+    exactVersion: 2.10456.0
+options:
+  bundleIdPrefix: com.pyincc
+  deploymentTarget:
+    iOS: "16.4"  # llama.framework cần 16.4
+  createIntermediateGroups: true
+targets:
+  KittyPet:
+    type: application
+    platform: iOS
+    sources:
+      - path: KittyPet
+      # Thư mục cấu hình Firebase (chép nguyên thư mục vào app). CI ghi GoogleService-Info.plist vào đây từ secret;
+      # không có file thì app chạy offline, build vẫn được.
+      - path: FirebaseConfig
+        type: folder
+        buildPhase: resources
+      - path: ../app/src/main/assets/webpet
+        type: folder
+        buildPhase: resources
+      - path: ../app/src/main/assets/pets
+        type: folder
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/bg_room_cat.webp
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/bg_room_full.png
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/bg_room_pink.webp
+        buildPhase: resources
+      # 29/12/2026: Phòng Tết (Mừng Tết Dương lịch 2027), chọn trong Store > Phòng.
+      - path: ../app/src/main/res/drawable-nodpi/bg_room_tet.webp
+        buildPhase: resources
+      # 28/12/2026 (chủ dự án: "bỏ chế độ noel và toàn bộ noel"): bỏ phòng Noel và 7 ảnh đồ trang trí Noel khỏi app iPhone.
+    info:
+      path: KittyPet/Info.plist
+      properties:
+        CFBundleDisplayName: Kitty Pet
+        CFBundleDevelopmentRegion: vi
+        LSApplicationCategoryType: public.app-category.entertainment
+        CFBundleShortVersionString: "0.5.7"
+        CFBundleVersion: "18"
+        # Mẫu Gemini dùng qua Firebase AI Logic (chỉ khi bản build có Firebase + GoogleService-Info.plist).
+        KittyCloudModel: gemini-3.5-flash-lite
+        # Giới hạn chi phí: mỗi máy tối đa bấy nhiêu câu Gemini một ngày, hết thì Kitty trả lời offline.
+        KittyCloudDailyLimit: 50
+        # Lời xin quyền (24/12/2026): gọi người dùng là "bạn", không mặc định "Sen"; nói đúng lúc nào Mic bật, tắt.
+        NSMicrophoneUsageDescription: Kitty cần Micro để nghe bạn nói. Mic chỉ bật khi bạn bấm nút Mic hoặc khi Kitty hỏi bạn, 5 giây không có giọng thì tắt. Không ghi âm lại, không gửi lên máy chủ của Kitty Pet.
+        NSSpeechRecognitionUsageDescription: Kitty dùng Nhận dạng giọng nói có sẵn của iPhone để hiểu câu bạn nói. Máy nào hỗ trợ thì nhận dạng ngay trên máy; máy khác dùng dịch vụ của Apple.
+        NSAppleMusicUsageDescription: Kitty xem tên bài bạn đang nghe trong app Nhạc để nhún theo và giới thiệu ngắn bài hát. Nếu Gemini đang bật, tên bài và ca sĩ được gửi tới Gemini của Google.
+        # Đèn pin dùng thiết bị camera của iPhone; Kitty không mở camera, không chụp ảnh.
+        NSCameraUsageDescription: Kitty chỉ bật hoặc tắt đèn pin khi bạn bảo. Kitty không mở camera và không chụp ảnh.
+        ITSAppUsesNonExemptEncryption: false
+        UIViewControllerBasedStatusBarAppearance: false
+        UIStatusBarStyle: UIStatusBarStyleDarkContent
+        # Logo lúc mở app (24/12/2026): ảnh khởi động PYINCC giống bản Android, nền đen.
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+          UIImageName: LaunchLogo
+          UIImageRespectsSafeAreaInsets: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        # Outhome (22/12/2026): cửa sổ nổi Picture in Picture cần chế độ nền "Âm thanh, AirPlay và Hình trong hình".
+        UIBackgroundModes: [audio]
+    # Gemini qua Firebase AI Logic: app chỉ chứa GoogleService-Info.plist (mã nhận diện dự án), không có key Gemini.
+    # Thiếu file plist thì app vẫn chạy offline (PetCloudAI kiểm file trước khi cấu hình Firebase).
+    dependencies:
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAILogic
+      - package: Firebase
+        product: FirebaseAppCheck
+      - package: LlamaSwift
+        product: LlamaSwift
+    settings:
+      base:
+        # Trùng app iOS đã đăng ký trong Firebase pyincc-ai-pet (22/12/2026).
+        PRODUCT_BUNDLE_IDENTIFIER: com.pyincc.PetAi3D
+        # Icon app (24/12/2026): logo PYINCC giống icon bản Android (Assets.xcassets/AppIcon).
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        # App Attest cho App Check trên iPhone thật (bản Release ký bằng tài khoản Apple Developer).
+        # Bản máy ảo (Debug, không ký) không dùng file này.
+        Release:
+          CODE_SIGN_ENTITLEMENTS: KittyPet/KittyPet.entitlements

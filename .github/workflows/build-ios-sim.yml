@@ -1,0 +1,306 @@
+# Build thử app iPhone Kitty Pet cho máy ảo iPhone (không ký, không cài lên iPhone thật).
+# Máy ảo iPhone 16 Pro, chụp 10 ảnh (Home đội mũ, Nhún theo nhạc, Sen buồn, Chạm đầu, Chat, Cài đặt nổi, Outhome,
+# Decor + đồ mặc, lệnh tìm kiếm mở Google).
+# Chỉ chạy tay (tab Actions, Run workflow). Máy Mac của GitHub dùng phút miễn phí của repo; hết phút thì dừng, không tính tiền.
+name: Build iOS simulator (thử)
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-sim
+  cancel-in-progress: true
+
+jobs:
+  ios-sim:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Chọn Xcode mới nhất (cần Xcode 26 cho AI có sẵn của Apple)
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          CUR=$(xcodebuild -version | head -1 | sed -E 's/Xcode ([0-9]+).*/\1/')
+          if [ "$CUR" -lt 26 ]; then
+            XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+            if [ -n "$XC" ]; then sudo xcode-select -s "$XC/Contents/Developer"; fi
+          fi
+          xcodebuild -version
+          MAJOR=$(xcodebuild -version | head -1 | sed -E 's/Xcode ([0-9]+).*/\1/')
+          # Xcode 26 có FoundationModels: nối yếu để app vẫn chạy trên iOS 16–25 (máy không có thì Kitty dùng bộ não offline).
+          if [ "$MAJOR" -ge 26 ]; then echo "EXTRA_LD=-weak_framework FoundationModels" >> "$GITHUB_ENV"; else echo "EXTRA_LD=" >> "$GITHUB_ENV"; fi
+
+      # Gemini qua Firebase: chỉ khi chủ dự án đã tạo secret GOOGLE_SERVICE_INFO_PLIST (base64 của file). Không có thì bỏ qua.
+      - name: Ghi cấu hình Firebase (nếu có)
+        env:
+          GSI: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          F=ios/FirebaseConfig/GoogleService-Info.plist
+          if [ -n "$GSI" ]; then
+            echo "Có secret GOOGLE_SERVICE_INFO_PLIST (${#GSI} ký tự)"
+            # Secret là nội dung file plist (dán thẳng) hoặc base64 của file.
+            # 24/12/2026 (run 51488870031): chép từ điện thoại có thể kèm dấu ``` hay chữ thừa quanh file;
+            # lấy đúng đoạn từ <?xml (hoặc <plist) tới </plist> đầu tiên, hoặc giải base64 sau khi bỏ dấu ``` và khoảng trắng.
+            printf '%s' "$GSI" | python3 -c '
+          import sys, re, base64
+          raw = sys.stdin.read()
+          m = re.search(r"(<\?xml.*?</plist>|<plist.*?</plist>)", raw, re.S)
+          if m:
+              data = m.group(1).encode()
+          else:
+              b = re.sub(r"[^A-Za-z0-9+/=]", "", raw.replace("```", ""))
+              try:
+                  data = base64.b64decode(b + "=" * (-len(b) % 4))
+              except Exception:
+                  data = b""
+          open(sys.argv[1], "wb").write(data)
+          ' "$F" || true
+            # Chỉ in dạng của secret (có/không), không in nội dung.
+            has() { printf '%s' "$GSI" | grep -q "$1" && echo có || echo không; }
+            echo "Dạng secret: mở đầu <?xml: $(has '^<?xml'); có <plist: $(has '<plist'); có <key>: $(has '<key>'); có chữ BUNDLE_ID: $(has 'BUNDLE_ID'); giống JSON Android: $(has 'project_info'); số dòng: $(printf '%s\n' "$GSI" | wc -l | tr -d ' ')"
+          else
+            echo "Không thấy secret GOOGLE_SERVICE_INFO_PLIST"
+          fi
+          if [ -f "$F" ]; then
+            if plutil -lint "$F"; then
+              echo "Có cấu hình Firebase: $(plutil -extract PROJECT_ID raw "$F") / $(plutil -extract BUNDLE_ID raw "$F")"
+            else
+              rm -f "$F"; echo "::warning::Secret GOOGLE_SERVICE_INFO_PLIST không phải file plist hợp lệ: bản offline"
+              # 24/12/2026 (run 51439833512): secret chứa nội dung google-services.json của Android thay vì file plist iOS.
+              if printf '%s' "$GSI" | grep -q "project_info"; then echo "::warning::Secret này giống file google-services.json của Android. iOS cần nội dung file GoogleService-Info.plist (bắt đầu bằng <?xml)."; fi
+            fi
+          else
+            echo "Không có cấu hình Firebase: bản offline"
+          fi
+
+      - name: Cài XcodeGen
+        run: brew install xcodegen
+
+      - name: Sinh dự án Xcode
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build cho máy ảo iPhone (không ký)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project KittyPet.xcodeproj -scheme KittyPet \
+            -sdk iphonesimulator -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO OTHER_LDFLAGS="\$(inherited) $EXTRA_LD" build | tee build.log | grep -E "error:|warning: .*Swift|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log || { grep -E "error:" build.log | head -40; exit 1; }
+          test -f build/Build/Products/Debug-iphonesimulator/KittyPet.app/KittyPet
+          ls build/Build/Products/Debug-iphonesimulator/KittyPet.app
+          # Độ nặng app (23/12/2026, chủ dự án: "chú ý xem phiên bản có quá nặng không"). Bản Debug máy ảo nặng hơn bản phát hành.
+          APP=build/Build/Products/Debug-iphonesimulator/KittyPet.app
+          echo "Dung lượng app (Debug, máy ảo): $(du -sh "$APP" | cut -f1)"
+          du -sh "$APP"/KittyPet "$APP"/KittyPet.debug.dylib "$APP"/Frameworks "$APP"/webpet "$APP"/pets 2>/dev/null || true
+          du -sh "$APP"/Frameworks/* 2>/dev/null | sort -h | tail -6 || true
+
+      - name: Mở app trên máy ảo iPhone 16 Pro và chụp màn hình
+        working-directory: ios
+        env:
+          # Mã debug App Check do chủ dự án tạo trong Firebase (App Check > app iOS > Manage debug tokens).
+          # Không có secret thì máy ảo tự sinh mã chưa đăng ký và Gemini sẽ bị chặn; app vẫn chạy offline.
+          KITTY_APPCHECK_DEBUG: ${{ secrets.APP_CHECK_DEBUG_TOKEN }}
+        run: |
+          if [ -n "$KITTY_APPCHECK_DEBUG" ]; then export SIMCTL_CHILD_FIRAAppCheckDebugToken="$KITTY_APPCHECK_DEBUG"; echo "App Check: dùng mã debug từ secret"; else echo "App Check: chưa có secret APP_CHECK_DEBUG_TOKEN"; fi
+          xcrun simctl list devices available | grep -E "iPhone" | head -20
+          DEV=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          c=[(k,x) for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]
+          for want in ('iPhone 16 Pro','iPhone 17 Pro','iPhone 16','iPhone'):  # Xcode 26.6 chỉ có dòng 17: 17 Pro cùng cỡ màn 16 Pro
+              m=[x['udid'] for k,x in c if x['name']==want] or ([x['udid'] for k,x in c if x['name'].startswith(want)] if want=='iPhone' else [])
+              if m: print(m[-1]); break
+          ")
+          test -n "$DEV"
+          xcrun simctl list devices | grep "$DEV"
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b > /dev/null
+          xcrun simctl status_bar "$DEV" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+          xcrun simctl install "$DEV" build/Build/Products/Debug-iphonesimulator/KittyPet.app
+          shot() { # tên, thời gian chờ, tham số mở app
+            name=$1; wait=$2; shift 2
+            xcrun simctl terminate "$DEV" com.pyincc.PetAi3D 2>/dev/null || true
+            xcrun simctl launch "$DEV" com.pyincc.PetAi3D -demoAwake "$@"
+            sleep "$wait"
+            xcrun simctl io "$DEV" screenshot "$name.png"
+            sips -Z 560 -s format jpeg -s formatOptions 62 "$name.png" --out "$name.jpg" > /dev/null
+          }
+          # Cài mới: Kitty chưa đeo gì (24/12/2026, chủ dự án: "phụ kiện để Store không đeo lên, user muốn thì họ đeo").
+          shot shot-0-fresh 22 -demoSay "Chào Kitty"
+          shot shot-1-home 24 -demoWear party.pink
+          shot shot-2-music 9 -demoMusic "Hãy Trao Cho Anh|Sơn Tùng M-TP"
+          shot shot-3-sad 12 -demoSay "Hôm nay tớ buồn quá"
+          shot shot-4-touch 7 -demoTap 0.8
+          shot shot-5-chat 14 -demoSay "Hôm nay thứ mấy?"
+          shot shot-6-settings 16 -demoSheet settings
+          shot shot-7-decor 16 -demoDecor -demoWear party.pink,glasses.purple,shoes.gold
+          shot shot-9-gemini 20 -demoSay "Kể cho tớ một điều thú vị về sao Hỏa"
+          # Outhome (22/12/2026): Kitty nổi ra ngoài bằng cửa sổ Picture in Picture.
+          shot shot-10-outhome 22 -demoOuthome
+          # Kitty học thói quen (23/12/2026): Sen kể mình thích gì, Kitty ghi nhớ trên máy.
+          shot shot-11-learn 12 -demoSay "Tớ thích ăn đồ ngọt nha"
+          shot shot-12-store 16 -demoSheet decor -demoWear party.purple,glasses.gold
+          shot shot-13-wear-voice 12 -demoSay "Kitty đội nón sinh nhật đi"
+          # 0.5.7 (28/12/2026): đổi màu đồ bằng lời, và dọn dữ liệu cũ có Noel (phòng Noel, cây thông, mũ Noel) của bản 0.5.6.
+          shot shot-29-wear-color 12 -demoSay "Kitty đeo kính râm màu vàng nha"
+          shot shot-30-old-noel 14 -demoOldNoel
+          shot shot-14-welcome 12 -demoAway
+          shot shot-15-dizzy 10 -demoShake
+          # Lời chào lần đầu (23/12/2026): Kitty tự giới thiệu, hỏi cách gọi, nam hay nữ, mấy tuổi; câu trả lời mẫu thay Mic.
+          shot shot-16-intro 45 -demoIntro "gọi mình là Boss, nam, 25 tuổi"
+          # Bộ não 0.5.0 (24/12/2026): dạy chiêu, Kitty hỏi lại, chủ xác nhận; tắt app mở lại rồi nói câu đã dạy.
+          shot shot-17-teach 30 -demoSaySeq "Khi tớ nói bùm chíu thì Kitty nhảy múa||đúng rồi"
+          shot shot-18-trick 16 -demoSay "bùm chíu"
+          # Dạy câu chào riêng, tắt app, mở lại như sáng hôm sau (-demoNewDay: lần mở đầu trong ngày): Kitty chào bằng câu đã dạy.
+          # Run 51542017217: các ảnh trước đã mở app nhiều lần trong ngày nên Kitty chào kiểu "ghé nhiều", không phải lần đầu.
+          shot shot-19-teach-greet 30 -demoSaySeq "Dạy Kitty chào: Chào buổi sáng Boss, hôm nay mình cùng cố gắng nha||đúng rồi"
+          shot shot-20-greeting 16 -demoNewDay
+          # Tra cứu và hát (0.5.0): tra cứu qua Gemini (Firebase, có giới hạn mỗi ngày); đoạn hát thật từ iTunes Search API, miễn phí.
+          shot shot-21-lookup 18 -demoSay "Tra cứu mèo Ba Tư"
+          shot shot-22-sing 34 -demoSay "Kitty hát bài Hãy Trao Cho Anh"
+          # Chạm cắt ngay động tác đang làm; xoay 360 và phóng to (0.5.2).
+          shot shot-26-tap-during 10 -demoTapDuring
+          shot shot-27-inspect 12 -demoInspect
+          # Nút menu cùng màu phòng (0.5.1, 24/12/2026, chủ dự án: "chú ý các nút menu icon đẹp màu sắc phòng").
+          shot shot-23-room-pink 12 -demoRoom pink
+          shot shot-24-room-lavender 12 -demoRoom lavender
+          # Phòng Tết (29/12/2026) chụp trước phòng mèo hồng, để các ảnh sau vẫn ở phòng mặc định.
+          shot shot-31-room-tet 12 -demoRoom tet
+          shot shot-25-room-kitty 12 -demoRoom kitty
+          # Chụp cuối cùng: mở Safari để lại hộp hỏi vị trí đè lên các ảnh sau (run 51418339820).
+          shot shot-8-search 14 -demoSay "Kitty tìm giúp tớ quán phở gần đây nha"
+          # Mic lần đầu (0.5.6): chọn Cho phép trên thẻ giải thích phải vào lượt nghe, thẻ không mở lại. Chạy sau cùng vì hộp xin quyền của iPhone có thể đè lên màn hình.
+          shot shot-28-mic-allow 8 -demoMicAllow
+          xcrun simctl spawn "$DEV" log show --last 15m --predicate 'eventMessage CONTAINS "KittyPetBridge" OR eventMessage CONTAINS "[Firebase"' --style compact > app.log || true
+          # 24/12/2026 (run 51490423951): Firebase in mã App Check ra nhật ký; ẩn mọi chuỗi dạng mã (UUID) trước khi in hay lưu.
+          sed -i '' -E 's/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/[đã ẩn]/g' app.log
+          echo "== Nhật ký cầu nối Pet =="
+          grep -v "Debug Token" app.log | tail -150
+          grep -q "KittyPetBridge kind=ready" app.log
+          grep -q "clip=Dance" app.log
+          grep -q "touch region=head" app.log
+          grep -q "music song=demo" app.log
+          grep -q "wear_applied wear=party.pink" app.log && echo "Làm đẹp: nón sinh nhật màu hồng hiện trên Kitty" || { echo "LỖI: nón hồng chưa hiện"; grep "wear_applied" app.log | tail -5; exit 1; }
+          grep -q "wear_applied wear=glasses.purple,party.pink,shoes.gold materials=" app.log && echo "Làm đẹp: đeo cùng lúc nón, kính, giày, mỗi món một màu" || { echo "LỖI: đeo nhiều món nhiều màu chưa được"; exit 1; }
+          grep -q "wear voice item=glasses on=yes color=gold now=" app.log && echo "Làm đẹp: nói đổi màu kính sang vàng được" || { echo "LỖI: lệnh đổi màu bằng lời chưa chạy"; grep "wear voice" app.log | tail -3; exit 1; }
+          grep -q "home migrate room=bg_room_cat.webp decor=none wear=glasses.pink" app.log && echo "Bỏ Noel: dữ liệu cũ về phòng mèo hồng, bỏ cây thông và mũ Noel, giữ kính" || { echo "LỖI: chưa dọn dữ liệu Noel cũ"; grep "home migrate" app.log | tail -3; exit 1; }
+          grep -q "home room=bg_room_tet.webp demo=tet" app.log && echo "Phòng Tết: chọn được, ảnh và icon vàng" || { echo "LỖI: chưa vào được Phòng Tết"; grep "home room=" app.log | tail -3; exit 1; }
+          grep -q "jaw=MouthTalk" app.log || echo "CẢNH BÁO: chưa thấy miệng MouthTalk trong nhật ký"
+          grep -q "outhome phase=on pip=started" app.log && echo "Outhome: cửa sổ nổi đã mở" || { echo "CẢNH BÁO: Outhome chưa mở được cửa sổ nổi"; grep "outhome" app.log | tail -5 || true; }
+          grep -q "outhome pip=unsupported" app.log && echo "Outhome: máy ảo không có cửa sổ nổi (Picture in Picture), cần iPhone thật"
+          grep -q "outhome video=ok" app.log && echo "Outhome: chụp Kitty và làm video vòng lặp được" || echo "CẢNH BÁO: Outhome chưa làm được video"
+          grep -m1 "wear_applied" app.log | grep -q "wear=none" && echo "Đồ đeo: cài mới Kitty không đeo gì" || { echo "LỖI: cài mới Kitty đã đeo đồ"; grep -m3 "wear_applied" app.log; exit 1; }
+          grep -q "touch interrupt action=dance" app.log && echo "Chạm: đang nhảy chạm đầu, Kitty dừng ngay và phản ứng" || { echo "LỖI: chạm không cắt được động tác đang làm"; exit 1; }
+          grep -q "inspect_test controls=true" app.log && echo "Xoay 360 và phóng to: $(grep -o 'inspect_test.*' app.log | head -1)" || { echo "LỖI: xoay 360 chưa bật"; exit 1; }
+          grep -q "wear voice item=party on=yes" app.log && echo "Đồ cho mèo: ra lệnh bằng lời được" || echo "CẢNH BÁO: lệnh đội nón sinh nhật chưa chạy"
+          grep -q "aware kind=welcome" app.log && echo "Nhận thức: mừng Sen quay lại" || echo "CẢNH BÁO: chưa thấy Kitty chào khi Sen quay lại"
+          grep -q "aware kind=shake" app.log && echo "Nhận thức: chóng mặt khi lắc máy" || echo "CẢNH BÁO: chưa thấy biểu cảm chóng mặt"
+          grep -q "intro asked" app.log && echo "Lời chào lần đầu: Kitty đã hỏi cách gọi" || echo "CẢNH BÁO: chưa thấy lời chào lần đầu"
+          grep -q "intro call=Boss gender=nam age=25" app.log && echo "Cách gọi: Kitty nhớ Boss, nam, 25 tuổi" || { echo "CẢNH BÁO: Kitty chưa nhớ cách gọi"; grep "intro" app.log | tail -3 || true; }
+          grep -q "trick saved trigger=bum chiu action=dance" app.log && echo "Bộ não: Kitty lưu chiêu sau khi chủ xác nhận" || { echo "LỖI: Kitty chưa lưu chiêu"; grep -E "brain source|trick" app.log | tail -8; exit 1; }
+          grep -q "trick used trigger=bum chiu" app.log && echo "Bộ não: tắt app mở lại, Kitty vẫn làm chiêu đã dạy" || { echo "LỖI: mở lại app Kitty không nhớ chiêu"; exit 1; }
+          grep -q "greeting saved" app.log && echo "Bộ não: Kitty lưu câu chào riêng" || { echo "LỖI: Kitty chưa lưu câu chào"; exit 1; }
+          grep -q "greeting used=taught" app.log && echo "Bộ não: mở lại app, Kitty chào bằng câu đã dạy" || { echo "LỖI: mở lại app Kitty không dùng câu chào đã dạy"; grep -E "greet|aware|intro|bond" app.log | tail -8; exit 1; }
+          grep -q "lookup source=gemini ok=yes" app.log && echo "Tra cứu: Gemini trả lời được" || echo "CẢNH BÁO: tra cứu qua Gemini chưa được"
+          grep -q "song found=yes preview=yes" app.log && echo "Hát: tìm được bài và đoạn nghe thử" || echo "CẢNH BÁO: chưa tìm được bài hát qua iTunes"
+          grep -q "song play=started" app.log && echo "Hát: đã phát giọng hát thật" || echo "CẢNH BÁO: chưa phát được đoạn hát"
+          grep -q "memory learned=yes" app.log && echo "Trí nhớ: Kitty đã học điều Sen kể" || echo "CẢNH BÁO: Kitty chưa ghi nhớ câu Sen kể"
+          # 0.5.5: "Tớ thích ăn đồ ngọt nha" phải nhớ đủ 3 chữ "ăn đồ ngọt" (trước cắt còn "ăn").
+          grep -q "memory remember kind=like words=3" app.log && echo "Trí nhớ: nhớ đủ cả câu (3 chữ)" || { echo "LỖI: Kitty nhớ thiếu chữ"; grep "memory remember" app.log | tail -3; exit 1; }
+          # 0.5.6: bấm Cho phép trên thẻ giải thích Mic phải vào lượt nghe, thẻ chỉ hiện một lần.
+          if grep -q "mic explained=allow" app.log && [ "$(grep -c 'mic explain=shown' app.log)" = 1 ] && grep -A3 "mic explained=allow" app.log | grep -q "talk mode=on"; then echo "Mic lần đầu: bấm Cho phép là vào lượt nghe, thẻ không mở lại"; else echo "LỖI: nút Cho phép trên thẻ Mic chưa vào lượt nghe"; grep -E "mic explain|talk mode" app.log | tail -6; exit 1; fi
+          # 0.5.5: dòng Phiên bản trong Cài đặt phải đúng số bản của app.
+          WANT=$(grep -o 'CFBundleShortVersionString: "[^"]*"' project.yml | cut -d'"' -f2)
+          grep -q "settings version=$WANT" app.log && echo "Cài đặt: Phiên bản $WANT đúng" || { echo "LỖI: Cài đặt ghi sai phiên bản (cần $WANT)"; grep "settings version" app.log | tail -2; exit 1; }
+          grep -q "localllm" app.log && grep "localllm" app.log | tail -3 || echo "AI mở trên máy: chưa tải mô hình trên máy ảo (đúng, CI không tải 430 MB)"
+          grep -E "openLink|brain source|cloud |appcheck|\\[Firebase" app.log | grep -v "Debug Token" | tail -20 || true
+          grep -q "cloud answered=yes" app.log && echo "Gemini trả lời được" || echo "CẢNH BÁO: Gemini chưa trả lời (xem dòng cloud và [Firebase trong nhật ký)"
+          # Ảnh thu nhỏ in vào log để xem được cả khi không tải artifact.
+          for f in shot-0-fresh shot-26-tap-during shot-27-inspect shot-1-home shot-2-music shot-3-sad shot-4-touch shot-5-chat shot-6-settings shot-7-decor shot-8-search shot-9-gemini shot-10-outhome shot-11-learn shot-12-store shot-13-wear-voice shot-14-welcome shot-15-dizzy shot-16-intro shot-17-teach shot-18-trick shot-19-teach-greet shot-20-greeting shot-21-lookup shot-22-sing shot-29-wear-color shot-30-old-noel shot-23-room-pink shot-24-room-lavender shot-31-room-tet shot-25-room-kitty shot-28-mic-allow; do
+            # In dạng hex (24/12/2026, run 51544107562): GitHub che chuỗi trùng secret (***) ngay trong base64 làm hỏng ảnh.
+            echo "==BEGIN $f=="; xxd -p -c 2000 "$f.jpg"; echo "==END $f=="
+          done
+
+      # Bản cài iPhone thật (24/12/2026): chưa ký. Chủ dự án tự ký bằng Apple ID miễn phí (Sideloadly hoặc AltStore trên máy tính),
+      # bản ký miễn phí chạy 7 ngày rồi ký lại. Không dùng tài khoản Apple Developer trả phí.
+      - name: Build bản cài iPhone thật (chưa ký)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project KittyPet.xcodeproj -scheme KittyPet \
+            -sdk iphoneos -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            DEBUG_INFORMATION_FORMAT=dwarf DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES COPY_PHASE_STRIP=YES \
+            OTHER_LDFLAGS="\$(inherited) $EXTRA_LD" build | tee build-device.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build-device.log || { grep -E "error:" build-device.log | head -40; exit 1; }
+          APP=build-device/Build/Products/Release-iphoneos/KittyPet.app
+          test -f "$APP/KittyPet"
+          VER=$(plutil -extract CFBundleShortVersionString raw "$APP/Info.plist")
+          rm -rf ipa && mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          # Dọn rác trong bản cài (chỉ trong bản sao để đóng gói): file hệ thống Mac, ghi chú, tệp gỡ lỗi.
+          JUNK=$(cd ipa && find Payload \( -name ".DS_Store" -o -name "*.md" -o -name "*.dSYM" -o -name "*.map" -o -name "*.swiftmodule" -o -name "*.swiftdoc" \) -print)
+          if [ -n "$JUNK" ]; then echo "Đã bỏ file thừa:"; echo "$JUNK"; (cd ipa && find Payload \( -name ".DS_Store" -o -name "*.md" -o -name "*.dSYM" -o -name "*.map" -o -name "*.swiftmodule" -o -name "*.swiftdoc" \) -prune -exec rm -rf {} +); else echo "Bản cài sạch: không có file thừa"; fi
+          (cd ipa/Payload/KittyPet.app && du -sh . webpet pets Frameworks 2>/dev/null) || true
+          (cd ipa && zip -qry "../KittyPet-$VER-chua-ky.ipa" Payload)
+          ls -lh KittyPet-*-chua-ky.ipa
+          echo "Có cấu hình Firebase trong bản cài: $(test -f "$APP/FirebaseConfig/GoogleService-Info.plist" && echo có || echo không)"
+          # Kiểm bản đầy đủ (24/12/2026, chủ dự án: "bảo mật mã nguồn, xin quyền đủ chưa icon chạy logo chưa metadata").
+          P="$APP/Info.plist"
+          echo "== Metadata =="
+          for k in CFBundleDisplayName CFBundleIdentifier CFBundleShortVersionString CFBundleVersion MinimumOSVersion CFBundleDevelopmentRegion LSApplicationCategoryType; do
+            echo "$k: $(plutil -extract $k raw "$P" 2>/dev/null || echo THIẾU)"
+          done
+          echo "== Lời xin quyền =="
+          MISS=0
+          for k in NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription NSAppleMusicUsageDescription NSCameraUsageDescription; do
+            v=$(plutil -extract $k raw "$P" 2>/dev/null) && echo "$k: có" || { echo "$k: THIẾU"; MISS=1; }
+          done
+          echo "== Icon và logo mở app =="
+          ICON=$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$P" 2>/dev/null || echo THIẾU); echo "Icon app: $ICON"
+          LOGO=$(plutil -extract UILaunchScreen.UIImageName raw "$P" 2>/dev/null || echo THIẾU); echo "Logo mở app: $LOGO"
+          test -f "$APP/Assets.car" && echo "Assets.car: có" || { echo "Assets.car: THIẾU"; MISS=1; }
+          [ "$ICON" = "AppIcon" ] && [ "$LOGO" = "LaunchLogo" ] || MISS=1
+          ls "$APP" | grep -i "AppIcon" || true
+          echo "== Bảo mật =="
+          # Chỉ được có mã nhận diện Firebase trong GoogleService-Info.plist; không key nào khác trong app.
+          LEAK=$(grep -rlaE "AIza[0-9A-Za-z_-]{30}|PRIVATE KEY-----|ghp_[0-9A-Za-z]{30}|github_pat_|sk-[A-Za-z0-9]{30}" "$APP" | grep -v "GoogleService-Info.plist" || true)
+          if [ -n "$LEAK" ]; then echo "LỖI: có chuỗi giống key trong:"; echo "$LEAK"; MISS=1; else echo "Không có key hay mật khẩu nào trong app (ngoài mã nhận diện Firebase)"; fi
+          [ "$MISS" = 0 ] || { echo "LỖI: bản cài còn thiếu mục trên"; exit 1; }
+          ICONPNG=$(ls "$APP"/AppIcon60x60@2x.png 2>/dev/null | head -1)
+          if [ -n "$ICONPNG" ]; then echo "==BEGIN shot-icon=="; xxd -p -c 2000 "$ICONPNG"; echo "==END shot-icon=="; fi
+
+      - name: Lưu bản cài iPhone (giữ 3 ngày)
+        uses: actions/upload-artifact@v4
+        with:
+          name: kittypet-ios-iphone-chua-ky
+          retention-days: 3
+          path: ios/KittyPet-*-chua-ky.ipa
+
+      # Dọn rác bản build (24/12/2026, chủ dự án: "buidl sạch dọn rác build"): chỉ lưu ảnh JPG nhỏ và nhật ký nén,
+      # không lưu ảnh PNG gốc (mỗi lần build trước nặng 45 đến 78 MB).
+      - name: Nén nhật ký build
+        if: always()
+        working-directory: ios
+        run: zip -q -9 build-logs.zip build.log build-device.log 2>/dev/null || true
+
+      - name: Lưu ảnh và nhật ký máy ảo (giữ 1 ngày)
+        if: always()
+        # Kho lưu file của tài khoản GitHub miễn phí có thể đầy; ảnh đã in trong log nên bước này lỗi không làm hỏng lần chạy.
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: kittypet-ios-demo-sim
+          retention-days: 1
+          path: |
+            ios/shot-*.jpg
+            ios/build-logs.zip
+            ios/app.log
