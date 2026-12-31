@@ -1,0 +1,17 @@
+# Thư mục build và cache sinh ra khi chạy, không lưu vào repo
+.gradle/
+build/
+app/build/
+.kotlin/
+.pytest_cache/
+__pycache__/
+node_modules/
+local.properties
+*.apk
+*.keystore
+.idea/
+ios/KittyPet.xcodeproj/
+ios/build/
+
+# Cấu hình Firebase (CI ghi từ secret GOOGLE_SERVICES_JSON), không lưu vào repo
+app/google-services.json

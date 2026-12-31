@@ -1,0 +1,32 @@
+Pet assets in pets/ (31/12/2026)
+
+License: CC BY 4.0, made by PyinccStore; see ASSETS-LICENSE.md.
+
+Pink room (17/12/2026)
+
+Asset: res/drawable-nodpi/bg_room_pink.webp. Made locally from bg_room_full.png by turning its lavender
+tones pink; same room, same layout, same status as the original room art.
+
+Tết room firecrackers (31/12/2026)
+
+The two red firecracker strings in res/drawable-nodpi/bg_room_tet.webp were modelled from basic shapes and
+rendered with Blender (free) for this project, then placed on the Tết room picture. No third-party image.
+
+New Pet 1 (31/12/2026)
+
+pets/pet1/model.glb was rebuilt from a new orange cat the project owner made on Hyper3D Rodin with their own account
+and credits (exported with Rodin's human skeleton). Mesh reduced locally to about 25,000 triangles, Rodin's skin weights
+merged onto the app's 23-bone cat rig with a tail and jaw added, Pet 1's clips kept and three clips copied from Kitty.
+portrait-original.webp is the owner's own reference picture of this cat.
+
+Bedroom rooms (30/12/2026)
+
+Assets: res/drawable-nodpi/bg_bedroom_night.webp, bg_bedroom_mint.webp, bg_bedroom_peach.webp. Rendered
+for this project with Blender (free) from a bedroom modelled from basic shapes; moon, star, cloud, rug and
+night-sky pictures drawn by script. No third-party model, image or texture is used.
+
+Pink cat, Pet 2 (17/12/2026)
+
+Asset: pets/kitty/model.glb (was pinkpet.glb), the default Pet since 17/12/2026. Pet 1 (orange cat) is
+pets/pet1/model.glb (was pets/pyincc_cat.glb), back in the APK since 18/12/2026 for the Home skin feature. Mesh and textures made by the project owner on Hyper3D Rodin with
+their own account and credits; rigged locally in Blender on Pet 1's skeleton and clips.

@@ -1,0 +1,21 @@
+PYINCC-AIPET V1 PET ASSET
+
+18/12/2026: one build for every Pet. Each Pet is pets/<name>/model.glb with the same 23-joint skeleton
+and clip names; the 3D page loads the one named after #pet=. pets/kitty = pink cat (Pet 2, default),
+pets/pet1 = orange cat (Pet 1, 23 clips; ThinkChin/WalkBackForth/Ballet fall back to Think/Walk/Hello).
+18/12/2026 Bước 2: Home default is pet1. Skins are base-colour images on the same mesh and skeleton:
+pets/pet1/skins/pink.webp (made from Pet 1's own texture). Each choice has a
+still image pets/<pet>/portrait-<skin>.webp rendered locally in Blender.
+Asset: pets/kitty/model.glb (was pinkpet.glb) / pink cat with bow (Pet 2), from 17/12/2026.
+License: CC BY 4.0, made by PyinccStore; see ASSETS-LICENSE.md.
+Role: single bundled Home/outside Pet 3D visual.
+Rig: Pet 1's 23 skin joints with the same names and parents; height 1.0, feet on y=0.
+17/12/2026 after uat-31 test: joints placed on the pink mesh side by side (its right arm reaches
+forward), skin weights limited by body part (arms, legs, belly, tail, small jaw area at the mouth).
+Clap is a front clap for the short arms; Walk and WalkBackForth take longer steps for the short legs.
+26 clips: Pet 1's 23 (Idle, Talk, Hello, Walk, Sit, Stand, RaiseHand, Laugh, Eat, SitIdle, Sleep,
+LieOnBack, LieOnBackIdle, GetUp, MouthTalk, Think, Wake, LaughJaw, EatJaw, JawRest, Clap, Apologize,
+ThankYou) moved onto the pink rig and re-grounded frame by frame, plus ThinkChin, WalkBackForth, Ballet.
+Body and jaw tracks are separated as before. No eyelid morph target: Sleep keeps the eyes open.
+Renderer: render3d/WebViewPet.kt and webpet/playback.js (local model-viewer 4.2.0).
+CPU skinning checks pass; Android runtime not yet tested.

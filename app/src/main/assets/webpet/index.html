@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; worker-src blob:; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="pet.css">
+<link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
+<script src="bootstrap.js"></script>
+<script src="frame-check.js" defer></script>
+<script src="viewport.js" defer></script>
+<script src="playback.js" defer></script>
+<script src="pet.js" defer></script>
+
+</head>
+<body>
+<model-viewer id="pet" alt="Pet của bạn"
+  camera-controls disable-pan disable-tap interaction-prompt="none"
+  camera-orbit="0deg 76deg 2.8m" camera-target="0m 0.45m 0m"
+  min-camera-orbit="auto 35deg 1.9m" max-camera-orbit="auto 105deg 4.3m"
+  field-of-view="32deg" min-field-of-view="32deg" max-field-of-view="32deg"
+  shadow-intensity="0" exposure="1" tone-mapping="neutral" environment-image="neutral"
+  animation-crossfade-duration="160" loading="eager" reveal="auto"></model-viewer>
+<p id="error" role="alert" hidden></p>
+</body>
+</html>

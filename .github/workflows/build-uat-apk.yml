@@ -1,0 +1,204 @@
+name: Kitty Pet - Android APK build
+
+# Chỉ chạy tay (workflow_dispatch).
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "android = APK"
+        type: choice
+        options: [android]
+        default: android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aipet-uat-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-integrity:
+    name: Source archive integrity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify project structure and source manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Mã nguồn nằm thẳng trong repo (từ 15/12/2026), không còn file ZIP.
+          test -f settings.gradle.kts || { echo "::error::settings.gradle.kts missing"; exit 1; }
+          test -f gradlew || { echo "::error::Gradle wrapper missing"; exit 1; }
+          test -d app || { echo "::error::Android app module missing"; exit 1; }
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          m = json.loads(pathlib.Path('SOURCE_MANIFEST.json').read_text(encoding='utf-8'))
+          bad = [k for k, v in m.items()
+                 if not pathlib.Path(k).is_file() or hashlib.sha256(pathlib.Path(k).read_bytes()).hexdigest() != v]
+          print('Manifest entries:', len(m))
+          if bad:
+              raise SystemExit('Source manifest mismatch: ' + ', '.join(bad[:20]))
+          PY
+
+  android-uat-build:
+    if: ${{ inputs.platform == 'android' }}
+    name: Android UAT APK build
+    runs-on: ubuntu-latest
+    needs: source-integrity
+    permissions:
+      contents: write   # để tạo pre-release chứa APK
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate project root
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          echo "root=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Locate runner Android SDK and install build platforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$SDK/cmdline-tools" || { echo "::error::Android SDK command-line tools not found at $SDK"; exit 1; }
+          SDKMANAGER="$(find "$SDK/cmdline-tools" -type f -name sdkmanager -perm -u+x | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER" || { echo "::error::sdkmanager executable not found"; exit 1; }
+          SDKMANAGER_DIR="$(dirname "$SDKMANAGER")"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDKMANAGER_DIR" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          export PATH="$SDKMANAGER_DIR:$SDK/platform-tools:$PATH"
+          "$SDKMANAGER" --version
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          set -o pipefail
+          echo "Installed Android platforms:"
+          find "$SDK/platforms" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort || true
+          echo "Resolving compile SDK 37 from stable and preview channels:"
+          "$SDKMANAGER" --list --channel=3 | grep -E 'platforms;android-37.0|build-tools;36\.0\.0' || true
+          "$SDKMANAGER" --channel=3 "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
+
+      - name: Configure Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      # Gradle của source đọc khoá ở ../../uat-signing/debug.keystore tính từ thư mục app,
+      # tức $RUNNER_TEMP/uat-signing/debug.keystore (lỗi 03/12: "Keystore file ... not found").
+      # Có secret DEBUG_KEYSTORE_BASE64 -> dùng một khoá cố định để APK mới cài đè được bản cũ.
+      # Chưa có secret -> sinh khoá tạm để build vẫn chạy (APK này phải gỡ bản cũ mới cài được).
+      - name: Prepare debug signing key
+        shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYDIR="$(dirname "${{ steps.source.outputs.root }}")/uat-signing"
+          mkdir -p "$KEYDIR"
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$KEYDIR/debug.keystore"
+            echo "Using stable debug key from secret."
+          else
+            echo "::warning::DEBUG_KEYSTORE_BASE64 chưa đặt: dùng khoá tạm, APK không cài đè được bản trước."
+            keytool -genkey -keystore "$KEYDIR/debug.keystore" -storepass android -alias androiddebugkey \
+              -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          keytool -list -keystore "$KEYDIR/debug.keystore" -storepass android | grep -i fingerprint || true
+
+      # Gemini qua Firebase (23/12/2026): ghi app/google-services.json từ secret GOOGLE_SERVICES_JSON (file Firebase của
+      # app Android com.pyincc.pet). Không có secret hoặc file không có package com.pyincc.pet thì bỏ qua, APK chạy offline.
+      - name: Firebase config (optional)
+        working-directory: ${{ steps.source.outputs.root }}
+        shell: bash
+        env:
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GSJ" ]; then echo "Gemini: chưa có secret GOOGLE_SERVICES_JSON, APK chạy offline"; exit 0; fi
+          if printf '%s' "$GSJ" | grep -q '"project_info"'; then printf '%s\n' "$GSJ" > app/google-services.json; else printf '%s' "$GSJ" | base64 --decode > app/google-services.json || true; fi
+          if python3 -c "import json,sys; d=json.load(open('app/google-services.json')); sys.exit(0 if any(c['client_info']['android_client_info']['package_name']=='com.pyincc.pet' for c in d['client']) else 1)"; then
+            echo "Gemini: đã có cấu hình Firebase cho com.pyincc.pet"
+          else
+            echo "::warning::google-services.json không có app com.pyincc.pet, APK chạy offline"; rm -f app/google-services.json
+          fi
+
+      - name: Unit tests
+        working-directory: ${{ steps.source.outputs.root }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Build UAT APK
+        working-directory: ${{ steps.source.outputs.root }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace assembleDebug
+          sha256sum app/build/outputs/apk/debug/*.apk
+
+      # APK được đưa lên Releases (pre-release) của repo. Release không tính vào dung lượng
+      # artifact của Actions, nên vẫn tải được APK khi tài khoản hết chỗ lưu artifact.
+      - name: Publish APK to pre-release
+        if: success()
+        working-directory: ${{ steps.source.outputs.root }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_STABLE_KEY: ${{ secrets.DEBUG_KEYSTORE_BASE64 != '' }}
+        run: |
+          set -euo pipefail
+          TAG="uat-${{ github.run_number }}"
+          OUT="$RUNNER_TEMP/PYINCC-AIPET-UAT-${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$OUT"
+          SHA="$(sha256sum "$OUT" | cut -d' ' -f1)"
+          if [ "$HAS_STABLE_KEY" = "true" ]; then KEY="khoá cố định (cài đè được)"; else KEY="khoá tạm (phải gỡ bản cũ)"; fi
+          gh release create "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "UAT ${{ github.run_number }} · ${GITHUB_REF_NAME} · ${GITHUB_SHA::7}" \
+            --notes "APK debug cho UAT. SHA-256: ${SHA}. Ký bằng ${KEY}."
+          echo "### APK: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
+            | grep '^uat-[0-9]\+$' | sort -t- -k2 -n -r | tail -n +6 \
+            | while read -r old; do gh release delete "$old" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes; done
+
+      - name: Upload APK and build metadata
+        if: success()
+        # Artifact là bản phụ; hết dung lượng artifact thì không làm đỏ cả lần build.
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: PYINCC-AIPET-UAT-${{ github.run_number }}-${{ github.sha }}
+          if-no-files-found: error
+          # APK ~40 MB mỗi lần: giữ ngắn để không đầy dung lượng artifact của tài khoản.
+          retention-days: 5
+          compression-level: 0
+          path: |
+            ${{ steps.source.outputs.root }}/app/build/outputs/apk/debug/*.apk
+
+      - name: Upload build diagnostics
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: PYINCC-AIPET-build-diagnostics-${{ github.run_number }}
+          if-no-files-found: ignore
+          retention-days: 3
+          # Chỉ báo cáo và log, không kèm APK (trước đây thư mục outputs/ chép thêm cả APK).
+          path: |
+            ${{ steps.source.outputs.root }}/app/build/outputs/logs/
+            ${{ steps.source.outputs.root }}/app/build/reports/
+            ${{ runner.temp }}/gradle/
