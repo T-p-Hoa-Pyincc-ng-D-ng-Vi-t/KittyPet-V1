@@ -100,6 +100,13 @@ fun WebViewPet(
     wear: List<String> = emptyList(),
     /** Chạm Pet kèm độ cao chỗ chạm (0 = chân, 1 = đỉnh đầu, null = không rõ). Có thì dùng thay [onPetTapped]. */
     onPetTappedAt: ((Double?) -> Unit)? = null,
+    /**
+     * 28/12/2026 (chủ dự án: "tạo một không gian Home đẹp nhe 3D có thể gắn các phụ kiện"): màu phòng 3D
+     * ("kitty", "lavender", "pink"); null = không vẽ phòng 3D (Outhome, xem trước). Phòng nằm ở assets/rooms/room.glb.
+     */
+    room3d: String? = null,
+    /** Phụ kiện phòng 3D đang bật (id trong [Room3d.DECOR]); trang 3D chỉ ẩn/hiện, không tải lại phòng. */
+    roomDecor: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -115,6 +122,8 @@ fun WebViewPet(
         val tap by rememberUpdatedState(onPetTapped)
         val tapAt by rememberUpdatedState(onPetTappedAt)
         val currentWear by rememberUpdatedState(wear)
+        val currentRoom by rememberUpdatedState(room3d)
+        val currentDecor by rememberUpdatedState(roomDecor)
         val longPress by rememberUpdatedState(onPetLongPressed)
         val presentedCallback by rememberUpdatedState(onPresented)
         val finishedCallback by rememberUpdatedState(onBodyActionFinished)
@@ -194,6 +203,7 @@ fun WebViewPet(
                     put("version", interactionVersion); put("jaw", jaw.clip); put("jawSpeed", jaw.speed)
                     put("room", roam); put("inspect", allowInspection); put("skin", currentSkin)
                     put("wear", org.json.JSONArray(currentWear))
+                    currentRoom?.let { put("room3d", it); put("decor", org.json.JSONArray(currentDecor)) }
                 }.toString(), interactionVersion)
                 if (ready && actionInProgress && !completed && playback.isComplete(now)) {
                     completed = true; finishedCallback(interactionVersion)

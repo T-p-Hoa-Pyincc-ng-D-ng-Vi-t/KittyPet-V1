@@ -7,6 +7,9 @@
   sizeViewport();
   window.addEventListener('resize', sizeViewport);
   const player = new window.PetPlayback(viewer);
+  // 28/12/2026: phòng 3D sau Pet (room.js); chỉ tải sau khi Pet hiện để Pet luôn ra trước.
+  const room = window.PetRoom ? new window.PetRoom(viewer, document.getElementById('room'),
+    stage => console.info('PetMetrics stage=' + stage)) : null;
   let ready = false, latest = null, active = true, failed = false;
   // Skin = ảnh màu thay trên cùng mesh (không tải lại GLB). "original" là ảnh màu có sẵn trong model.glb.
   let skinShown = 'original', skinWanted = 'original', skinBusy = null, originalTexture = null;
@@ -92,6 +95,7 @@
       skinWanted = skinName(state.skin); syncSkin();
       wearWanted = wearList(state.wear); syncWear();
       document.body.classList.toggle('preview', !state.room);
+      if (room) room.receive(state, ready && !failed);
       sizeViewport();
       viewer.cameraControls = !!state.inspect;
       apply().catch(e => fail(e.message, 'unknown'));

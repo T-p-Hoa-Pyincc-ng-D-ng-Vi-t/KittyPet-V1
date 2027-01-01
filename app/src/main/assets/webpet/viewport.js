@@ -19,8 +19,13 @@
       }
       document.documentElement.style.height = height + 'px';
       document.body.style.height = height + 'px';
-      viewer.style.height = (preview ? height : height * 0.70) + 'px';
-      viewer.style.bottom = (preview ? 0 : height * 0.05) + 'px';
+      // 28/12/2026: có phòng 3D thì Pet và phòng cao hết màn (room.js bù góc nhìn để Pet giữ cỡ và chỗ cũ).
+      var body = document.body, room3d = !!(body && body.classList && body.classList.contains('room3d'));
+      var full = preview || room3d;
+      viewer.style.height = (full ? height : height * 0.70) + 'px';
+      viewer.style.bottom = (full ? 0 : height * 0.05) + 'px';
+      var room = typeof document.getElementById === 'function' ? document.getElementById('room') : null;
+      if (room && room !== viewer) {room.style.height = height + 'px'; room.style.bottom = '0px';}
       return true;
     }
   };

@@ -182,6 +182,9 @@ private val RoomGreen = Color(0xFF78966F)
 internal enum class AppPage { HOME, STORE, SETTINGS }
 private enum class AppIcon { HOME, STORE, VOICE, SETTINGS, TOUCH, PLAY, FEED, REST, WAKE, LAMP, MUSIC, TV, SHOP }
 private data class TransientNotice(val id: Int, val icon: AppIcon, val text: String, val accent: Color)
+/** 01/01/2027 bước V5, V6: Store theo bản máy của APK này (3 GB hay 6 GB). */
+private val storeOffer = com.pyincc.pet.store.StoreOffer.forBuild(BuildConfig.KITTY_STORE_TIER)
+
 private enum class RoomDecor(val title: String, val icon: String) {
     RUG("Thảm", "▰"),
     BED("Giường", "⌂"),
@@ -320,8 +323,15 @@ private fun PyinccPetApp() {
     // 17/12/2026 (chủ dự án: "decor phòng sẽ được thay đổi free"): đồ trang trí phòng miễn phí, ai cũng có,
     // đổi trong hộp Trang trí. Store không bán đồ trang trí.
     val ownedDecor = remember { RoomDecor.values().toSet() }
+    // 28/12/2026: phụ kiện phòng 3D bật/tắt trong hộp Trang trí, miễn phí; mặc định hiện hết, lưu món đã tắt.
+    var hiddenRoomDecor by remember { mutableStateOf(localPreferences.loadHiddenRoomDecor()) }
     // Pet và skin ở Home, chọn trong hộp Trang trí (18/12/2026, Bước 2). Ngoài Home dùng cùng lựa chọn.
-    var homePet by remember { mutableStateOf(localPreferences.loadHomePet()) }
+    // 01/01/2027 Version 1 bước V5: Pet đã lưu mà bản máy này không có (bản 3 GB chỉ có Mèo Cam) thì dùng Pet mặc định.
+    var homePet by remember {
+        val saved = localPreferences.loadHomePet()
+        mutableStateOf(if (storeOffer.offersPet(saved.key)) saved
+            else com.pyincc.pet.render3d.PetModels.parse(storeOffer.defaultPet))
+    }
     // Bước 6b (21/12/2026): máy mạnh (RAM từ 6 GB, WebView từ Chrome 100) vẽ Pet đẹp hơn; người dùng tắt được trong Cài đặt.
     val highGraphicsCapable = remember {
         com.pyincc.pet.render3d.PetRenderQualityPolicy.deviceSupportsHigh(
@@ -347,13 +357,18 @@ private fun PyinccPetApp() {
     }
     // Pet ra ngoài Home thì cửa sổ nổi tự tải Pet riêng: thả Pet Home đang giữ để máy 4 GB không giữ hai trang 3D.
     LaunchedEffect(petPresence) { if (petPresence != PetPresence.HOME) homePetKeeper.release() }
-    // Phòng mèo hồng, tím hay hồng, chọn trong hộp Trang trí (17/12/2026). Mèo hồng mở lần đầu ở phòng hồng.
+    // Phòng chọn trong hộp Trang trí (17/12/2026). 01/01/2027 bản 1: lần đầu mở vào Phòng Tết
+    // ("dùng Home Tết cho tất cả phiên bản Home 1"), sau đó giữ phòng người dùng chọn.
     var roomTheme by remember {
         val saved = localPreferences.loadHomeRoomTheme()
-        val first = com.pyincc.pet.render3d.HomeRoomTheme.initial(saved, localPreferences.loadPinkRoomApplied())
-        // 28/12/2026 (như iPhone 0.5.7): phòng đã lưu không còn (Phòng Noel đã bỏ) thì lưu lại phòng mèo hồng.
-        if (!localPreferences.loadPinkRoomApplied() || saved != first.name) {
-            localPreferences.saveHomeRoomTheme(first.name); localPreferences.savePinkRoomApplied()
+        val tetApplied = localPreferences.loadTetRoomApplied()
+        // 01/01/2027 bước V5: phòng bản máy này không có trong Store thì về phòng mặc định.
+        val first = com.pyincc.pet.render3d.HomeRoomTheme.initial(saved, tetApplied)
+            .takeIf { storeOffer.offersRoom(it.name) }
+            ?: com.pyincc.pet.render3d.HomeRoomTheme.DEFAULT
+        // 28/12/2026 (như iPhone 0.5.7): phòng đã lưu không còn (Phòng Noel đã bỏ) thì lưu lại phòng mặc định.
+        if (!tetApplied || saved != first.name) {
+            localPreferences.saveHomeRoomTheme(first.name); localPreferences.saveTetRoomApplied()
         }
         localPreferences.clearOldNoelDecor()
         mutableStateOf(first)
@@ -1435,6 +1450,11 @@ private fun PyinccPetApp() {
                             petAnimation = petAnimation, interactionVersion = interactionVersion,
                             mouthSpeechState = mouthSpeechState, petPresence = petPresence,
                             ownedDecor = ownedDecor,
+                            roomDecor = com.pyincc.pet.render3d.Room3dDecor.shown(hiddenRoomDecor).toSet(),
+                            onToggleRoomDecor = { item ->
+                                hiddenRoomDecor = if (item.id in hiddenRoomDecor) hiddenRoomDecor - item.id else hiddenRoomDecor + item.id
+                                localPreferences.saveHiddenRoomDecor(hiddenRoomDecor)
+                            },
                             onSendText = sendText@{ input ->
                                 talkLog = com.pyincc.pet.voice.TalkLines.push(talkLog, com.pyincc.pet.voice.TalkLines.Speaker.USER, input)
                                 // 26/12/2026: bộ não Kitty (bản iPhone) trả lời trước; không nhận thì PyinccCore AI trả lời như cũ.
@@ -1604,7 +1624,7 @@ private fun HomeScreen(
     /** 2 dòng nói chuyện (TalkLines); câu Pet đang nói lấy chữ hiện dần [replyText] nếu đúng là câu đó. */
     talkLog: List<com.pyincc.pet.voice.TalkLines.Line> = emptyList(),
     petReplyFull: String = "",
-    roomTheme: com.pyincc.pet.render3d.HomeRoomTheme = com.pyincc.pet.render3d.HomeRoomTheme.LAVENDER,
+    roomTheme: com.pyincc.pet.render3d.HomeRoomTheme = com.pyincc.pet.render3d.HomeRoomTheme.DEFAULT,
     onRoomTheme: (com.pyincc.pet.render3d.HomeRoomTheme) -> Unit = {},
     homePet: com.pyincc.pet.render3d.PetModels.Choice = com.pyincc.pet.render3d.PetModels.DEFAULT,
     homePetQuality: com.pyincc.pet.render3d.PetRenderQuality = com.pyincc.pet.render3d.PetRenderQuality.STANDARD,
@@ -1616,6 +1636,9 @@ private fun HomeScreen(
     mouthSpeechState: MouthSpeechState,
     petPresence: PetPresence,
     ownedDecor: Set<RoomDecor>,
+    /** 28/12/2026: phụ kiện phòng 3D đang hiện và cách bật/tắt (hộp Trang trí). */
+    roomDecor: Set<com.pyincc.pet.render3d.Room3dDecor> = com.pyincc.pet.render3d.Room3dDecor.values().toSet(),
+    onToggleRoomDecor: (com.pyincc.pet.render3d.Room3dDecor) -> Unit = {},
     onSendText: (String) -> Unit,
     onCloseChat: () -> Unit,
     onPetTap: () -> Unit,
@@ -1686,6 +1709,10 @@ private fun HomeScreen(
                         modifier = Modifier.fillMaxSize().testTag("home_pet_renderer"),
                         onPetTapped = onPetTap, onPetLongPressed = onPetLongPress,
                         onPetTappedAt = onPetTappedAt,
+                        // 28/12/2026: phòng 3D vẽ sau Pet, cùng góc nhìn; ảnh phòng 2D phía dưới chỉ còn để dự phòng.
+                        // 01/01/2027: chỉ bản 6 GB, và chỉ Phòng mèo hồng, vẽ phòng 3D thật; phòng khác dùng ảnh.
+                        room3d = com.pyincc.pet.render3d.Room3dDecor.room3dId(storeOffer.room3d, roomTheme),
+                        roomDecor = com.pyincc.pet.render3d.Room3dDecor.ids(roomDecor),
                         wear = com.pyincc.pet.voice.KittyWear.values().filter { it in wear }.map { it.id },
                         roam = true,
                         // Hợp đồng: chạm, kéo và pinch zoom Pet. Giới hạn góc/khoảng cách nằm ở webpet/index.html
@@ -1715,59 +1742,104 @@ private fun HomeScreen(
         // 22/12/2026: icon Store ở Home mở hộp này; đồ trang trí miễn phí cho mọi người.
         title = { Text(uiText("Store · Trang trí")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // 26/12/2026 (giống iPhone 0.5.6): "Đồ cho mèo" đứng đầu Store, miễn phí, mặc định không mặc gì.
-                Text(uiText("Đồ cho mèo"), fontWeight = FontWeight.Bold)
-                Column(Modifier.fillMaxWidth().testTag("home_store_wear"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    com.pyincc.pet.voice.KittyWear.values().forEach { item ->
-                        val on = item in wear
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(uiText(item.title))
-                            OutlinedButton(onClick = { onWear(item, !on) },
-                                colors = ButtonDefaults.outlinedButtonColors(containerColor = if (on) PetLavender else Color.Transparent),
-                                modifier = Modifier.semantics { selected = on }.testTag("home_store_wear_" + item.id)) {
-                                Text(uiText(if (on) "Cởi" else "Dùng"))
+            // 01/01/2027 Version 1 bước V5 (chủ dự án 31/12: "build một Store dùng menu icon Store nổi tại home";
+            // "Store chỉ có một background, và phụ kiện"; "Ram 3Gb 1 pet 1 background mặc định và 1 background khách có sẵn
+            // trong Store"): Store chia 3 trang Phòng, Trang trí, Phụ kiện; nội dung theo [StoreOffer] của bản máy.
+            // Mọi thứ miễn phí ("decor phòng sẽ được thay đổi free").
+            val offer = storeOffer
+            val pages = com.pyincc.pet.store.StoreOffer.Page.values()
+                .filter { it != com.pyincc.pet.store.StoreOffer.Page.ACCESSORY || offer.accessories }
+            var storePage by remember { mutableStateOf(com.pyincc.pet.store.StoreOffer.Page.ROOM) }
+            // 28/12/2026: hộp dài (phụ kiện phòng 3D ở bản 6 GB) nên cuộn được.
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home_store_tabs"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pages.forEach { tab ->
+                        val on = tab == storePage
+                        OutlinedButton(onClick = { storePage = tab },
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if (on) PetLavender else Color.Transparent),
+                            modifier = Modifier.semantics { selected = on }.testTag("home_store_tab_" + tab.name.lowercase())) {
+                            Text(uiText(tab.title))
+                        }
+                    }
+                }
+                when (storePage) {
+                    com.pyincc.pet.store.StoreOffer.Page.ROOM -> {
+                        // Chỉ hiện phòng bản máy này có: bản 3 GB là Phòng Tết (mặc định) và Phòng ngủ xanh bạc hà.
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home_decor_room_theme"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.pyincc.pet.render3d.HomeRoomTheme.values().filter { offer.offersRoom(it.name) }.forEach { theme ->
+                                val picked = theme == roomTheme
+                                OutlinedButton(onClick = { onRoomTheme(theme) },
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (picked) PetLavender else Color.Transparent),
+                                    modifier = Modifier.semantics { selected = picked }
+                                        .testTag("home_decor_room_" + theme.name.lowercase())) {
+                                    Text((if (picked) "✓ " else "") + uiText(theme.title))
+                                }
+                            }
+                        }
+                        // 18/12/2026 (Bước 2): chọn Pet, miễn phí. Bản 3 GB chỉ có Mèo Cam nên không hiện phần này.
+                        if (offer.showPetPicker) {
+                            Text(uiText("Pet ở Home"), fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home_decor_pet"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                com.pyincc.pet.render3d.PetModels.choices.filter { offer.offersPet(it.first.key) }.forEach { (choice, label) ->
+                                    val picked = choice == homePet
+                                    OutlinedButton(onClick = { onHomePet(choice) },
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = if (picked) PetLavender else Color.Transparent),
+                                        modifier = Modifier.semantics { selected = picked }
+                                            .testTag("home_decor_pet_" + choice.petId + "_" + choice.skin)) {
+                                        Text((if (picked) "✓ " else "") + uiText(label))
+                                    }
+                                }
                             }
                         }
                     }
-                    if (wear.isNotEmpty()) TextButton(onClick = { onWear(null, false) }, modifier = Modifier.testTag("home_store_wear_off")) {
-                        Text(uiText("Cởi hết"))
+                    com.pyincc.pet.store.StoreOffer.Page.DECOR -> {
+                        // 28/12/2026: bỏ bộ Noel đặt trong phòng (như iPhone 0.5.7); đồ còn lại có sẵn.
+                        Column(Modifier.fillMaxWidth().testTag("home_store_decor"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (com.pyincc.pet.render3d.Room3dDecor.usesRoom3d(offer.room3d, roomTheme)) {
+                                // 28/12/2026 (chủ dự án: "không gian Home đẹp nhe 3D có thể gắn các phụ kiện"); 01/01/2027 chỉ
+                                // bản 6 GB ("6GB sẽ dùng background 3D thât"): phòng mèo hồng 3D, mỗi phụ kiện bật/tắt, miễn phí.
+                                Text(uiText("Phụ kiện phòng"), fontWeight = FontWeight.Bold)
+                                Text(uiText("Bật món nào thì món đó hiện trong phòng."), color = PetMuted)
+                                Column(Modifier.fillMaxWidth().testTag("home_decor_room3d"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    com.pyincc.pet.render3d.Room3dDecor.values().forEach { item ->
+                                        Row(Modifier.fillMaxWidth().testTag("home_decor_room3d_" + item.id), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(uiText(item.title), modifier = Modifier.weight(1f))
+                                            androidx.compose.material3.Switch(checked = item in roomDecor, onCheckedChange = { onToggleRoomDecor(item) })
+                                        }
+                                    }
+                                }
+                            } else {
+                                ownedDecor.forEach { Text("• ${uiText(it.title)} (${uiText("Có sẵn")})") }
+                                if (ownedDecor.isEmpty()) Text(uiText("Chưa có vật dụng."))
+                            }
+                        }
                     }
-                }
-                // 18/12/2026 (Bước 2): chọn Pet và skin, miễn phí như đồ trang trí. Đổi skin không tải lại Pet.
-                Text(uiText("Pet ở Home"), fontWeight = FontWeight.Bold)
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home_decor_pet"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.pyincc.pet.render3d.PetModels.choices.forEach { (choice, label) ->
-                        val picked = choice == homePet
-                        OutlinedButton(onClick = { onHomePet(choice) },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (picked) PetLavender else Color.Transparent),
-                            modifier = Modifier.semantics { selected = picked }
-                                .testTag("home_decor_pet_" + choice.petId + "_" + choice.skin)) {
-                            Text((if (picked) "✓ " else "") + uiText(label))
+                    com.pyincc.pet.store.StoreOffer.Page.ACCESSORY -> {
+                        // 26/12/2026 (giống iPhone 0.5.6): đồ cho mèo miễn phí, mặc định không mặc gì.
+                        Column(Modifier.fillMaxWidth().testTag("home_store_wear"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            com.pyincc.pet.voice.KittyWear.values().forEach { item ->
+                                val on = item in wear
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(uiText(item.title))
+                                    OutlinedButton(onClick = { onWear(item, !on) },
+                                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if (on) PetLavender else Color.Transparent),
+                                        modifier = Modifier.semantics { selected = on }.testTag("home_store_wear_" + item.id)) {
+                                        Text(uiText(if (on) "Cởi" else "Dùng"))
+                                    }
+                                }
+                            }
+                            if (wear.isNotEmpty()) TextButton(onClick = { onWear(null, false) }, modifier = Modifier.testTag("home_store_wear_off")) {
+                                Text(uiText("Cởi hết"))
+                            }
                         }
                     }
                 }
-                Text(uiText("Phòng"), fontWeight = FontWeight.Bold)
-                // 17/12/2026: chọn màu phòng (tím hoặc hồng).
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home_decor_room_theme"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.pyincc.pet.render3d.HomeRoomTheme.values().forEach { theme ->
-                        val picked = theme == roomTheme
-                        OutlinedButton(onClick = { onRoomTheme(theme) },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (picked) PetLavender else Color.Transparent),
-                            modifier = Modifier.semantics { selected = picked }
-                                .testTag("home_decor_room_" + theme.name.lowercase())) {
-                            Text((if (picked) "✓ " else "") + uiText(theme.title))
-                        }
-                    }
-                }
-                // 28/12/2026: bỏ bộ Noel đặt trong phòng (như iPhone 0.5.7); đồ còn lại có sẵn.
-                ownedDecor.forEach { Text("• ${uiText(it.title)} (${uiText("Có sẵn")})") }
-                if (ownedDecor.isEmpty()) Text(uiText("Chưa có vật dụng."))
             }
         },
         confirmButton = { TextButton(onClick = { decorOpen = false }, modifier = Modifier.testTag("home_decor_close")) { Text(uiText("Đóng")) } },

@@ -36,21 +36,28 @@ enum class HomeRoomTheme(val title: String, val art: Int) {
     ;
 
     companion object {
-        fun fromName(name: String?): HomeRoomTheme = values().firstOrNull { it.name == name } ?: LAVENDER
+        fun fromName(name: String?): HomeRoomTheme = values().firstOrNull { it.name == name } ?: TET
 
         /**
-         * Phòng lúc mở app (17/12/2026, chủ dự án: "Phòng background hồng cho nữ"; 18/12 thêm phòng mèo hồng):
-         * lần đầu mở bản có phòng mèo hồng thì dùng phòng mèo hồng, kể cả máy đã chọn phòng khác trước đó.
-         * Sau lần đó, phòng người dùng chọn trong hộp Trang trí được giữ nguyên.
+         * Phòng lúc mở app (17/12/2026, chủ dự án: "Phòng background hồng cho nữ"; 18/12 thêm phòng mèo hồng;
+         * 01/01/2027 bản 1 đổi phòng mặc định sang Phòng Tết, xem [DEFAULT]).
          */
-        fun initial(saved: String?, pinkRoomApplied: Boolean): HomeRoomTheme =
-            if (!pinkRoomApplied) KITTY else values().firstOrNull { it.name == saved } ?: KITTY
+        fun initial(saved: String?, tetRoomApplied: Boolean): HomeRoomTheme =
+            if (!tetRoomApplied) DEFAULT else values().firstOrNull { it.name == saved } ?: DEFAULT
+
+        /**
+         * 01/01/2027, Version 1 bước V4 (chủ dự án 31/12/2026: "Version 1 có Home hiện tại sẽ dùng Home Tết cho tất cả
+         * phiên bản Home 1 hiện tại"): Phòng Tết là phòng mặc định. Lần đầu mở bản 1 thì vào Phòng Tết, kể cả máy đã
+         * chọn phòng khác trước đó; sau lần đó phòng người dùng chọn trong hộp Trang trí được giữ ("decor phòng sẽ được
+         * thay đổi free"). Phòng đã lưu không còn (như Phòng Noel) thì về Phòng Tết.
+         */
+        val DEFAULT: HomeRoomTheme = TET
     }
 }
 
 /** Static room art; pictured props do not grant store entitlements. */
 @Composable
-fun RoomBackdrop(modifier: Modifier = Modifier, theme: HomeRoomTheme = HomeRoomTheme.LAVENDER) {
+fun RoomBackdrop(modifier: Modifier = Modifier, theme: HomeRoomTheme = HomeRoomTheme.DEFAULT) {
     Image(painterResource(theme.art),
         contentDescription = "Phòng pastel: góc nghỉ, góc chơi, khay ăn uống và sàn trống",
         modifier = modifier.fillMaxSize().testTag("home_room_background"),

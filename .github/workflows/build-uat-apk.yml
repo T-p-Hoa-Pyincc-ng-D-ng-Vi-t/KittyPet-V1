@@ -148,8 +148,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # 01/01/2027 Version 1 bước V6: hai APK từ cùng mã, bản 3 GB (mặc định) rồi bản 6 GB.
           ./gradlew --no-daemon --stacktrace assembleDebug
-          sha256sum app/build/outputs/apk/debug/*.apk
+          mkdir -p "$RUNNER_TEMP/apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/apk/app-debug-3gb.apk"
+          ./gradlew --no-daemon --stacktrace assembleDebug -PkittyStoreTier=RAM_6GB
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/apk/app-debug-6gb.apk"
+          sha256sum "$RUNNER_TEMP"/apk/*.apk
 
       # APK được đưa lên Releases (pre-release) của repo. Release không tính vào dung lượng
       # artifact của Actions, nên vẫn tải được APK khi tài khoản hết chỗ lưu artifact.
@@ -163,13 +168,16 @@ jobs:
         run: |
           set -euo pipefail
           TAG="uat-${{ github.run_number }}"
-          OUT="$RUNNER_TEMP/PYINCC-AIPET-UAT-${{ github.run_number }}.apk"
-          cp app/build/outputs/apk/debug/app-debug.apk "$OUT"
-          SHA="$(sha256sum "$OUT" | cut -d' ' -f1)"
+          OUT3="$RUNNER_TEMP/PYINCC-AIPET-UAT-${{ github.run_number }}-3GB.apk"
+          OUT6="$RUNNER_TEMP/PYINCC-AIPET-UAT-${{ github.run_number }}-6GB.apk"
+          cp "$RUNNER_TEMP/apk/app-debug-3gb.apk" "$OUT3"
+          cp "$RUNNER_TEMP/apk/app-debug-6gb.apk" "$OUT6"
+          SHA3="$(sha256sum "$OUT3" | cut -d' ' -f1)"
+          SHA6="$(sha256sum "$OUT6" | cut -d' ' -f1)"
           if [ "$HAS_STABLE_KEY" = "true" ]; then KEY="khoá cố định (cài đè được)"; else KEY="khoá tạm (phải gỡ bản cũ)"; fi
-          gh release create "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+          gh release create "$TAG" "$OUT3" "$OUT6" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "UAT ${{ github.run_number }} · ${GITHUB_REF_NAME} · ${GITHUB_SHA::7}" \
-            --notes "APK debug cho UAT. SHA-256: ${SHA}. Ký bằng ${KEY}."
+            --notes "APK debug cho UAT. Bản 3 GB SHA-256: ${SHA3}. Bản 6 GB SHA-256: ${SHA6}. Ký bằng ${KEY}."
           echo "### APK: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' \
             | grep '^uat-[0-9]\+$' | sort -t- -k2 -n -r | tail -n +6 \
@@ -187,7 +195,7 @@ jobs:
           retention-days: 5
           compression-level: 0
           path: |
-            ${{ steps.source.outputs.root }}/app/build/outputs/apk/debug/*.apk
+            ${{ runner.temp }}/apk/*.apk
 
       - name: Upload build diagnostics
         if: failure()

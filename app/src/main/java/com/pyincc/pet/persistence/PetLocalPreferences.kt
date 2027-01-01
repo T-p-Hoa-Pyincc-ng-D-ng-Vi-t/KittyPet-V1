@@ -53,6 +53,13 @@ class PetLocalPreferences(private val context: Context) {
         if (snapshotPrefs.contains("noel_decor_shown")) snapshotPrefs.edit().remove("noel_decor_shown").apply()
     }
 
+    /** 28/12/2026: phụ kiện phòng 3D người dùng đã tắt (id trong Room3dDecor); mặc định không tắt món nào. */
+    fun loadHiddenRoomDecor(): Set<String> = snapshotPrefs.getStringSet("room3d_hidden_decor", null)?.toSet() ?: emptySet()
+
+    fun saveHiddenRoomDecor(ids: Set<String>) {
+        snapshotPrefs.edit().putStringSet("room3d_hidden_decor", ids.toSet()).apply()
+    }
+
     /** Màu phòng Home người dùng chọn (tên HomeRoomTheme, 17/12/2026); null = phòng tím mặc định. */
     fun loadHomeRoomTheme(): String? = snapshotPrefs.getString("home_room_theme", null)
 
@@ -76,6 +83,16 @@ class PetLocalPreferences(private val context: Context) {
 
     fun savePinkRoomApplied() {
         snapshotPrefs.edit().putBoolean("kitty_room_for_pet2", true).apply()
+    }
+
+    /**
+     * 01/01/2027 (Version 1 bước V4, "dùng Home Tết cho tất cả phiên bản Home 1"): đã đưa máy về Phòng Tết một lần
+     * chưa. Khóa mới để máy đã mở bản trước (phòng mèo hồng) cũng vào Phòng Tết một lần.
+     */
+    fun loadTetRoomApplied(): Boolean = snapshotPrefs.getBoolean("tet_room_v1", false)
+
+    fun saveTetRoomApplied() {
+        snapshotPrefs.edit().putBoolean("tet_room_v1", true).apply()
     }
 
     /** Nhóm động tác lần ra ngoài trước, để lần sau chọn nhóm khác. */

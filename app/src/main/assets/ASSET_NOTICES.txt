@@ -30,3 +30,10 @@ Pink cat, Pet 2 (17/12/2026)
 Asset: pets/kitty/model.glb (was pinkpet.glb), the default Pet since 17/12/2026. Pet 1 (orange cat) is
 pets/pet1/model.glb (was pets/pyincc_cat.glb), back in the APK since 18/12/2026 for the Home skin feature. Mesh and textures made by the project owner on Hyper3D Rodin with
 their own account and credits; rigged locally in Blender on Pet 1's skeleton and clips.
+
+3D Home room (28/12/2026; back on 01/01/2027 for the 6 GB build only)
+
+Asset: rooms/room.glb (app/src/room3d/assets, 6 GB build only). Made for this project from the owner's
+"Phòng mèo hồng" drawing: every shape modelled from basic shapes and every pattern (paws, stars, hearts, rug,
+wood floor) drawn by script (Blender 5 bpy and PIL, both free; scripts kept in the project archive, not in the APK). No third-party model, image or
+texture is used. Lighting baked with Blender Cycles. Same release status as the owner's room art.

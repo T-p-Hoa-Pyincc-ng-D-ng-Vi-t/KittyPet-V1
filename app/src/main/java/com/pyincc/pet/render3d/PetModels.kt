@@ -21,7 +21,8 @@ object PetModels {
     const val DEFAULT_ID = "pet1"
     val all = listOf(
         // 19/12/2026 chủ dự án: bỏ skin lông hồng của Pet 1, trở về nguyên mẫu.
-        Model("pet1", listOf(Skin(ORIGINAL, "Mèo cam")), sleepFace = true),
+        // 01/01/2027: tên hiện "Mèo Cam" theo lời chủ dự án 31/12 ("mặc định mèo Cam tên mới của glb mới build").
+        Model("pet1", listOf(Skin(ORIGINAL, "Mèo Cam")), sleepFace = true),
         Model("kitty", listOf(Skin(ORIGINAL, "Mèo hồng nơ")), sleepFace = true),
     )
     val DEFAULT = Choice(DEFAULT_ID, ORIGINAL)

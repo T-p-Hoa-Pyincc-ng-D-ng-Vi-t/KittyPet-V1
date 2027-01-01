@@ -10,6 +10,7 @@
 <script src="frame-check.js" defer></script>
 <script src="viewport.js" defer></script>
 <script src="playback.js" defer></script>
+<script src="room.js" defer></script>
 <script src="pet.js" defer></script>
 
 </head>
@@ -21,6 +22,11 @@
   field-of-view="32deg" min-field-of-view="32deg" max-field-of-view="32deg"
   shadow-intensity="0" exposure="1" tone-mapping="neutral" environment-image="neutral"
   animation-crossfade-duration="160" loading="eager" reveal="auto"></model-viewer>
+<!-- 28/12/2026: phòng Home 3D nằm dưới Pet (z-index), đặt sau thẻ Pet để querySelector('model-viewer') vẫn là Pet; không nhận chạm, đi theo góc nhìn của Pet (room.js). Chỉ tải khi app bật phòng 3D. -->
+<model-viewer id="room" alt="" aria-hidden="true" disable-zoom disable-pan disable-tap interaction-prompt="none"
+  camera-orbit="0deg 76deg 2.8m" camera-target="0m 0.68m 0m" min-camera-orbit="auto auto 0.1m" max-camera-orbit="auto auto 100m"
+  field-of-view="44.5deg" min-field-of-view="44.5deg" max-field-of-view="44.5deg" interpolation-decay="1"
+  shadow-intensity="0" exposure="1" tone-mapping="none" loading="eager" reveal="auto"></model-viewer>
 <p id="error" role="alert" hidden></p>
 </body>
 </html>

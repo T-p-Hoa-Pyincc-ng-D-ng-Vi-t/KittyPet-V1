@@ -6,6 +6,11 @@ plugins {
 // Gemini qua Firebase AI Logic (23/12/2026, chủ dự án: "cả android nữa"). File cấu hình Firebase không nằm trong repo:
 // CI ghi app/google-services.json từ secret GOOGLE_SERVICES_JSON. Không có file thì app build và chạy offline như cũ.
 val kittyCloudConfigured = file("google-services.json").exists()
+
+// 01/01/2027 Version 1 bước V6 (chủ dự án 31/12: "tiên hành tách build apk cho 3Gb và 6gb"): một mã, hai APK.
+// Mặc định bản 3 GB; bản 6 GB build bằng `./gradlew assembleDebug -PkittyStoreTier=RAM_6GB`.
+val kittyStoreTier = (findProperty("kittyStoreTier") as String?) ?: "RAM_3GB"
+require(kittyStoreTier == "RAM_3GB" || kittyStoreTier == "RAM_6GB") { "kittyStoreTier phải là RAM_3GB hoặc RAM_6GB" }
 if (kittyCloudConfigured) apply(plugin = "com.google.gms.google-services")
 
 android {
@@ -18,12 +23,13 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 20261208
-        versionName = "0.2.0"
+        versionName = if (kittyStoreTier == "RAM_6GB") "0.2.0-6gb" else "0.2.0-3gb"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "KITTY_CLOUD_CONFIGURED", kittyCloudConfigured.toString())
         buildConfigField("String", "KITTY_CLOUD_MODEL", "\"gemini-3.5-flash-lite\"")
         // Giới hạn chi phí như bản iOS: mỗi máy tối đa 50 câu Gemini mỗi ngày.
         buildConfigField("int", "KITTY_CLOUD_DAILY_LIMIT", "50")
+        buildConfigField("String", "KITTY_STORE_TIER", "\"$kittyStoreTier\"")
     }
 
     signingConfigs.getByName("debug") {
@@ -62,6 +68,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true; buildConfig = true }
+
+    // 01/01/2027 bước V6: phòng Home 3D thật (rooms/room.glb, 2,7 MB) chỉ vào APK bản 6 GB; bản 3 GB dùng ảnh phòng.
+    if (kittyStoreTier == "RAM_6GB") sourceSets.getByName("main").assets.srcDir("src/room3d/assets")
 }
 
 kotlin {
